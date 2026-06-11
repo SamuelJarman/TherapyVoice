@@ -8,7 +8,7 @@ load_dotenv()
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3:8b")
 
 
-def generate_note(transcript: str, client_name: str) -> str:
+def generate_note(transcript: str, client_name: str, profile: dict = None) -> str:
     user_message = f"""Client first name: {client_name}
 
 Therapist's session summary (spoken casually):
@@ -19,7 +19,7 @@ Please write a DAP therapy note based on this summary."""
     response = ollama.chat(
         model=OLLAMA_MODEL,
         messages=[
-            {"role": "system", "content": build_system_prompt()},
+            {"role": "system", "content": build_system_prompt(profile)},
             {"role": "user", "content": user_message},
         ],
         options={"temperature": 0.3},
