@@ -94,6 +94,17 @@ export async function updateDisplayName(displayName) {
   return user
 }
 
+export async function updateIcalUrl(icalUrl) {
+  const res = await authFetch(`${API_BASE_URL}/auth/ical-url`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ical_url: icalUrl }),
+  })
+  const user = await jsonOrThrow(res, 'Could not save calendar link')
+  storeUser(user)
+  return user
+}
+
 export async function fetchMe() {
   const res = await authFetch(`${API_BASE_URL}/auth/me`)
   const user = await jsonOrThrow(res, 'Session expired')

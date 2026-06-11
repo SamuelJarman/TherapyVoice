@@ -9,9 +9,10 @@ import {
   fetchMe,
   getStoredUser,
   updateDisplayName,
+  updateIcalUrl,
 } from '../auth'
 
-const APP_VERSION = '2.1.0'
+const APP_VERSION = '2.2.0'
 
 function PasswordField({ placeholder, value, onChange }) {
   const [visible, setVisible] = useState(false)
@@ -53,8 +54,31 @@ export default function Settings() {
   const [pwSuccess, setPwSuccess] = useState(false)
   const [submitting, setSubmitting] = useState(false)
 
+  const [icalUrl, setIcalUrl] = useState(null) // null = use server value
+  const [icalStatus, setIcalStatus] = useState(null)
+  const [savingIcal, setSavingIcal] = useState(false)
+
   const [showDeleteModal, setShowDeleteModal] = useState(false)
   const [deleting, setDeleting] = useState(false)
+
+  const currentIcalUrl = icalUrl ?? user?.ical_url ?? ''
+
+  async function handleSaveIcalUrl(e) {
+    e.preventDefault()
+    setSavingIcal(true)
+    setIcalStatus(null)
+    try {
+      await updateIcalUrl(currentIcalUrl.trim())
+      queryClient.invalidateQueries({ queryKey: ['me'] })
+      queryClient.invalidateQueries({ queryKey: ['appointments'] })
+      setIcalUrl(null)
+      setIcalStatus('Saved ✓ — your appointments now come from this calendar')
+    } catch (err) {
+      setIcalStatus(err.message)
+    } finally {
+      setSavingIcal(false)
+    }
+  }
 
   async function handleSaveDisplayName(e) {
     e.preventDefault()
@@ -157,6 +181,38 @@ export default function Settings() {
 
             <button className="btn-primary" type="submit" disabled={submitting}>
               {submitting ? 'Updating…' : 'Update password'}
+            </button>
+          </form>
+        </div>
+
+        {/* Calendar */}
+        <div className="card">
+          <h2>Calendar</h2>
+          <p className="card-hint">
+            Paste your personal calendar feed link (iCal). In SimplePractice:
+            Settings → Calendar → Calendar feed link. Each therapist on this
+            server has their own.
+          </p>
+          <form onSubmit={handleSaveIcalUrl}>
+            <input
+              className="input"
+              type="url"
+              inputMode="url"
+              autoCapitalize="none"
+              autoCorrect="off"
+              placeholder="https://… or webcal://…"
+              value={currentIcalUrl}
+              onChange={e => setIcalUrl(e.target.value)}
+              style={{ marginBottom: 10, fontSize: '0.85rem' }}
+            />
+            {icalStatus && (
+              <p className={icalStatus.startsWith('Saved') ? 'success-text' : 'error-text'}
+                 style={{ marginBottom: 10, textAlign: 'left' }}>
+                {icalStatus}
+              </p>
+            )}
+            <button className="btn-primary" type="submit" disabled={savingIcal || icalUrl === null}>
+              {savingIcal ? 'Saving…' : 'Save calendar link'}
             </button>
           </form>
         </div>

@@ -1,4 +1,5 @@
 import os
+import re
 import requests
 from datetime import datetime, date
 from icalendar import Calendar
@@ -6,17 +7,40 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+# Server-wide fallback feed; users normally set their own URL in Settings.
 ICAL_FEED_URL = os.getenv("ICAL_FEED_URL", "")
 
-_cache: dict = {"date": None, "appointments": [], "fetched_at": None}
+# url -> {"date": date, "appointments": list, "fetched_at": datetime}
+_cache: dict = {}
 CACHE_TTL_SECONDS = 3600
 
+# Trailing words SimplePractice and similar tools append to client events
+_SUMMARY_SUFFIX = re.compile(r"\s*(appointment|appt\.?|session)\s*$", re.IGNORECASE)
+# A capitalised name word like "Kacey", "O'Brien" or "Smith-Jones"
+_NAME_WORD = re.compile(r"^[A-Z][a-z]*(?:[-'][A-Z]?[a-z]+)*$")
 
-def _cache_is_valid(for_date: date) -> bool:
-    if _cache["fetched_at"] is None or _cache["date"] != for_date:
-        return False
-    age = (datetime.utcnow() - _cache["fetched_at"]).total_seconds()
-    return age < CACHE_TTL_SECONDS
+
+def _initials_for_person(person: str) -> str:
+    """Reduce one person's name to initials; leave non-names untouched.
+
+    "Kacey Wilson"  -> "K.W."
+    "A.B." / "CW"   -> unchanged (already initials)
+    "Coaching"      -> unchanged (single word, can't tell name from event title)
+    """
+    words = person.split()
+    if 2 <= len(words) <= 3 and all(_NAME_WORD.match(w) for w in words):
+        return "".join(f"{w[0]}." for w in words)
+    return person
+
+
+def derive_client_name(summary: str) -> str:
+    """Privacy-safe display label for an event: initials, never full names."""
+    text = summary.split(" - ")[0].split(",")[0].strip()
+    text = _SUMMARY_SUFFIX.sub("", text).strip()
+    if not text:
+        return "Client"
+    parts = [p.strip() for p in re.split(r"\s*&\s*", text) if p.strip()]
+    return " & ".join(_initials_for_person(p) for p in parts)[:40]
 
 
 def _parse_appointments(ical_text: str, for_date: date) -> list:
@@ -46,13 +70,10 @@ def _parse_appointments(ical_text: str, for_date: date) -> list:
         summary = str(component.get("SUMMARY", "Unknown"))
         uid = str(component.get("UID", f"{summary}-{start}"))
 
-        client_name = summary.split(" - ")[0].split(",")[0].strip()
-        first_name = client_name.split(" ")[0]
-
         appointments.append({
             "id": uid,
-            "client_name": first_name,
-            "full_summary": summary,
+            "client_name": derive_client_name(summary),
+            "full_summary": derive_client_name(summary),  # never expose raw names to the UI
             "start_time": start.strftime("%H:%M") if hasattr(start, "strftime") else str(start),
             "end_time": end.strftime("%H:%M") if hasattr(end, "strftime") else str(end),
         })
@@ -61,25 +82,34 @@ def _parse_appointments(ical_text: str, for_date: date) -> list:
     return appointments
 
 
-def fetch_appointments(for_date: date = None) -> list:
+def fetch_appointments(for_date: date = None, ical_url: str = None) -> list:
     if for_date is None:
         for_date = date.today()
 
-    if _cache_is_valid(for_date):
-        return _cache["appointments"]
+    url = (ical_url or "").strip() or ICAL_FEED_URL
+    if url.startswith("webcal://"):
+        url = "https://" + url[len("webcal://"):]
 
-    if not ICAL_FEED_URL or "PLACEHOLDER" in ICAL_FEED_URL:
+    if not url or "PLACEHOLDER" in url:
         print("WARNING: iCal URL not configured — returning mock appointments")
         return _mock_appointments(for_date)
 
-    response = requests.get(ICAL_FEED_URL, timeout=10)
+    cached = _cache.get(url)
+    if cached and cached["date"] == for_date:
+        age = (datetime.utcnow() - cached["fetched_at"]).total_seconds()
+        if age < CACHE_TTL_SECONDS:
+            return cached["appointments"]
+
+    response = requests.get(url, timeout=10)
     response.raise_for_status()
 
     appointments = _parse_appointments(response.text, for_date)
 
-    _cache["date"] = for_date
-    _cache["appointments"] = appointments
-    _cache["fetched_at"] = datetime.utcnow()
+    _cache[url] = {
+        "date": for_date,
+        "appointments": appointments,
+        "fetched_at": datetime.utcnow(),
+    }
 
     return appointments
 
@@ -88,22 +118,22 @@ def _mock_appointments(for_date: date) -> list:
     return [
         {
             "id": "mock-1",
-            "client_name": "Sarah",
-            "full_summary": "Sarah - Individual Therapy",
+            "client_name": "S.B.",
+            "full_summary": "S.B.",
             "start_time": "09:00",
             "end_time": "10:00",
         },
         {
             "id": "mock-2",
-            "client_name": "James",
-            "full_summary": "James - Individual Therapy",
+            "client_name": "J.K.",
+            "full_summary": "J.K.",
             "start_time": "11:00",
             "end_time": "12:00",
         },
         {
             "id": "mock-3",
-            "client_name": "Maria",
-            "full_summary": "Maria - Couples Therapy",
+            "client_name": "M.R. & T.R.",
+            "full_summary": "M.R. & T.R.",
             "start_time": "14:00",
             "end_time": "15:00",
         },
@@ -111,7 +141,16 @@ def _mock_appointments(for_date: date) -> list:
 
 
 if __name__ == "__main__":
-    appointments = fetch_appointments()
-    print(f"Appointments for {date.today()}:")
-    for a in appointments:
-        print(f"  {a['start_time']} - {a['end_time']}  {a['client_name']}  (id: {a['id']})")
+    import sys
+    # Pass an .ics file path to test parsing against a real feed export
+    if len(sys.argv) > 1:
+        with open(sys.argv[1]) as f:
+            text = f.read()
+        target = date.fromisoformat(sys.argv[2]) if len(sys.argv) > 2 else date.today()
+        for a in _parse_appointments(text, target):
+            print(f"  {a['start_time']} - {a['end_time']}  {a['client_name']}")
+    else:
+        appointments = fetch_appointments()
+        print(f"Appointments for {date.today()}:")
+        for a in appointments:
+            print(f"  {a['start_time']} - {a['end_time']}  {a['client_name']}  (id: {a['id']})")

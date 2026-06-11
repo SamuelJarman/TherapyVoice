@@ -469,6 +469,106 @@ textarea.input {
   text-align: center;
 }
 
+/* ── Audio player ── */
+.audio-player {
+  width: 100%;
+  background: var(--white);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 18px 18px 12px;
+  margin-bottom: 20px;
+}
+
+.player-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 26px;
+  margin-bottom: 10px;
+}
+
+.player-play {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  border: none;
+  background: linear-gradient(160deg, var(--iris) 0%, var(--iris-deep) 100%);
+  color: white;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 16px rgba(124, 58, 237, 0.35);
+  transition: transform 0.1s;
+}
+
+.player-play:active { transform: scale(0.94); }
+.player-play svg { width: 26px; height: 26px; }
+
+.player-skip {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border: none;
+  background: none;
+  color: var(--iris);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.player-skip svg { width: 30px; height: 30px; }
+
+.player-skip span {
+  position: absolute;
+  font-size: 0.55rem;
+  font-weight: 800;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.player-track input[type="range"] {
+  width: 100%;
+  appearance: none;
+  -webkit-appearance: none;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(to right, var(--iris) var(--progress, 0%), var(--iris-tint) var(--progress, 0%));
+  outline: none;
+  cursor: pointer;
+}
+
+.player-track input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--iris);
+  border: 3px solid white;
+  box-shadow: 0 1px 6px rgba(124, 58, 237, 0.4);
+}
+
+.player-track input[type="range"]::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--iris);
+  border: 3px solid white;
+  box-shadow: 0 1px 6px rgba(124, 58, 237, 0.4);
+}
+
+.player-times {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ── Note page ── */
 .note-box {
   background: var(--white);

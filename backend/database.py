@@ -68,9 +68,12 @@ def init_db():
                 username TEXT NOT NULL UNIQUE,
                 password_hash TEXT NOT NULL,
                 display_name TEXT NOT NULL,
+                ical_url TEXT,
                 created_at TEXT NOT NULL
             )
         """)
+        if not _column_exists(conn, "users", "ical_url"):
+            conn.execute("ALTER TABLE users ADD COLUMN ical_url TEXT")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS jobs (
                 id TEXT PRIMARY KEY,
@@ -131,6 +134,12 @@ def update_user_password(user_id: int, password_hash: str):
 def update_user_display_name(user_id: int, display_name: str):
     with get_connection() as conn:
         conn.execute("UPDATE users SET display_name = ? WHERE id = ?", (display_name, user_id))
+        conn.commit()
+
+
+def update_user_ical_url(user_id: int, ical_url: str):
+    with get_connection() as conn:
+        conn.execute("UPDATE users SET ical_url = ? WHERE id = ?", (ical_url or None, user_id))
         conn.commit()
 
 

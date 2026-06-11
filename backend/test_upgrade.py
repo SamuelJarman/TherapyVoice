@@ -15,9 +15,13 @@ audit.DB_PATH = _tmp_db
 
 import job_queue
 
-# Mock the slow ML bits — we're testing the queue machinery, not whisper/ollama
+# Mock the slow ML bits — we're testing the queue machinery, not whisper/ollama.
+# The mock surfaces the profile's format so per-note overrides can be asserted.
 job_queue.transcribe = lambda path: "Client discussed work stress this session."
-job_queue.generate_note = lambda t, c, p=None: f"DATA:\nMocked note for {c}.\n\nASSESSMENT:\nok\n\nPLAN:\nok"
+job_queue.generate_note = (
+    lambda t, c, p=None: f"DATA:\nMocked note for {c} [format={(p or {}).get('note_format')}] "
+                         f"[instr={(p or {}).get('custom_instructions')}].\n\nASSESSMENT:\nok\n\nPLAN:\nok"
+)
 
 from fastapi.testclient import TestClient
 import main
@@ -81,6 +85,39 @@ for _ in range(50):
     time.sleep(0.1)
 check(j["status"] == "done", f"job completed: {j}")
 check(j["note_id"] is not None, "job carries result note id")
+
+print("per-note generation options")
+files = {"audio": ("rec.webm", b"fake-bytes", "audio/webm")}
+r = client.post("/notes/mock-2", files=files,
+                data={"note_format": "BIRP", "instructions": "Mention the EMDR work"},
+                headers={"Authorization": f"Bearer {tok1}"})
+check(r.status_code == 200, "submission with options accepted")
+job_id2 = r.json()["job_id"]
+for _ in range(50):
+    j2 = client.get(f"/jobs/{job_id2}", headers={"Authorization": f"Bearer {tok1}"}).json()
+    if j2["status"] in ("done", "failed"):
+        break
+    time.sleep(0.1)
+check(j2["status"] == "done", f"options job completed: {j2}")
+note2 = client.get("/notes/mock-2", headers={"Authorization": f"Bearer {tok1}"}).json()
+check("format=BIRP" in note2["note_text"], "per-note format override reached generation")
+check("Mention the EMDR work" in note2["note_text"], "one-off instructions reached generation")
+
+print("per-user iCal URL")
+r = client.post("/auth/ical-url", json={"ical_url": "ftp://bad"}, headers={"Authorization": f"Bearer {tok1}"})
+check(r.status_code == 400, "invalid scheme rejected")
+r = client.post("/auth/ical-url", json={"ical_url": "webcal://example.com/feed.ics"},
+                headers={"Authorization": f"Bearer {tok1}"})
+check(r.status_code == 200 and r.json()["ical_url"] == "webcal://example.com/feed.ics", "ical url saved")
+r = client.get("/auth/me", headers={"Authorization": f"Bearer {tok1}"}).json()
+check(r["ical_url"] == "webcal://example.com/feed.ics", "ical url returned by /auth/me")
+r = client.post("/auth/ical-url", json={"ical_url": ""}, headers={"Authorization": f"Bearer {tok1}"})
+check(r.status_code == 200 and r.json()["ical_url"] == "", "ical url can be cleared")
+
+print("client names are privacy-safe initials")
+from calendar_service import derive_client_name
+check(derive_client_name("Kacey Wilson Appointment") == "K.W.", "full name becomes initials")
+check(derive_client_name("B.J. & E.J. Appointment") == "B.J. & E.J.", "existing initials kept")
 
 print("per-user isolation")
 r = client.get(f"/jobs/{job_id}", headers={"Authorization": f"Bearer {tok2}"})

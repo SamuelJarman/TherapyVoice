@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from audit import audit_log
 from calendar_service import fetch_appointments
-from database import save_note, update_job
+from database import get_user_by_id, save_note, update_job
 from note_service import generate_note
 from profile_service import get_profile
 from transcription_service import transcribe
@@ -32,10 +32,11 @@ class Job:
     user_id: int
     appointment_id: str
     audio_path: str
+    options: dict
 
 
-def enqueue(job_id: str, user_id: int, appointment_id: str, audio_path: str):
-    job = Job(job_id, user_id, appointment_id, audio_path)
+def enqueue(job_id: str, user_id: int, appointment_id: str, audio_path: str, options: dict = None):
+    job = Job(job_id, user_id, appointment_id, audio_path, options or {})
     with _lock:
         if user_id not in _user_queues:
             _user_queues[user_id] = queue.Queue()
@@ -67,13 +68,22 @@ def _process_job(job: Job):
     try:
         transcript = transcribe(job.audio_path)
 
+        user = get_user_by_id(job.user_id) or {}
         client_name = "Client"
-        for appt in fetch_appointments():
+        for appt in fetch_appointments(ical_url=user.get("ical_url")):
             if appt["id"] == job.appointment_id:
                 client_name = appt["client_name"]
                 break
 
         profile = get_profile(job.user_id)
+        # Per-note options chosen on the submission screen override the profile
+        if job.options.get("note_format"):
+            profile["note_format"] = job.options["note_format"]
+        if job.options.get("instructions"):
+            extra = f"For this note specifically: {job.options['instructions']}"
+            profile["custom_instructions"] = (
+                f"{profile['custom_instructions']}\n{extra}".strip()
+            )
         note_text = generate_note(transcript, client_name, profile)
         note_id = save_note(job.appointment_id, job.user_id, transcript, note_text)
 

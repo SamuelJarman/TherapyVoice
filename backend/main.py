@@ -6,7 +6,7 @@ from typing import Optional
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, File, HTTPException, Security, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Security, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
@@ -35,6 +35,7 @@ from database import (
     get_user_by_id,
     init_db,
     update_user_display_name,
+    update_user_ical_url,
 )
 from profile_service import add_example, add_feedback, add_preference, get_profile, save_profile
 from prompt_config import CUSTOM_FORMAT_KEY, NOTE_FORMATS
@@ -88,6 +89,10 @@ class DisplayNameRequest(BaseModel):
     display_name: str = Field(min_length=1, max_length=80)
 
 
+class IcalUrlRequest(BaseModel):
+    ical_url: str = Field(default="", max_length=500)
+
+
 class ProfileUpdateRequest(BaseModel):
     note_format: str = ""
     custom_format: str = ""
@@ -114,7 +119,12 @@ class FeedbackRequest(BaseModel):
 
 
 def _public_user(user: dict) -> dict:
-    return {"id": user["id"], "username": user["username"], "display_name": user["display_name"]}
+    return {
+        "id": user["id"],
+        "username": user["username"],
+        "display_name": user["display_name"],
+        "ical_url": user.get("ical_url") or "",
+    }
 
 
 @app.get("/health")
@@ -180,6 +190,16 @@ def set_display_name(body: DisplayNameRequest, session=Depends(validate_token)):
     return me(session)
 
 
+@app.post("/auth/ical-url")
+def set_ical_url(body: IcalUrlRequest, session=Depends(validate_token)):
+    url = body.ical_url.strip()
+    if url and not url.startswith(("https://", "http://", "webcal://")):
+        raise HTTPException(status_code=400, detail="URL must start with https://, http:// or webcal://")
+    update_user_ical_url(session["user_id"], url)
+    audit_log("ICAL_URL_CHANGED", user_id=session["user_id"])
+    return me(session)
+
+
 @app.delete("/auth/me")
 def delete_account(session=Depends(validate_token)):
     audit_log("ACCOUNT_DELETED", user_id=session["user_id"], detail=session["username"])
@@ -199,8 +219,9 @@ def get_appointments(date_str: str = None, session=Depends(validate_token)):
     else:
         for_date = date.today()
 
-    # Calendar is shared across users; note status is per-user
-    appointments = fetch_appointments(for_date)
+    # Each user can have their own feed; ICAL_FEED_URL in .env is the fallback
+    user = get_user_by_id(session["user_id"]) or {}
+    appointments = fetch_appointments(for_date, ical_url=user.get("ical_url"))
     for appt in appointments:
         appt["has_note"] = get_note(appt["id"], session["user_id"]) is not None
     audit_log("APPOINTMENTS_VIEWED", user_id=session["user_id"], detail=for_date.isoformat())
@@ -210,14 +231,24 @@ def get_appointments(date_str: str = None, session=Depends(validate_token)):
 # ── Notes (async job queue) ──────────────────────────────────────────────────
 
 @app.post("/notes/{appointment_id}")
-async def create_note(appointment_id: str, audio: UploadFile = File(...), session=Depends(validate_token)):
+async def create_note(
+    appointment_id: str,
+    audio: UploadFile = File(...),
+    note_format: str = Form(""),       # per-note override; empty = use profile
+    instructions: str = Form(""),      # one-off guidance for this note only
+    session=Depends(validate_token),
+):
     suffix = os.path.splitext(audio.filename)[1] or ".webm"
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
         tmp.write(await audio.read())
         tmp_path = tmp.name
 
+    options = {
+        "note_format": note_format.strip()[:20],
+        "instructions": instructions.strip()[:300],
+    }
     job_id = create_job(session["user_id"], appointment_id)
-    job_queue.enqueue(job_id, session["user_id"], appointment_id, tmp_path)
+    job_queue.enqueue(job_id, session["user_id"], appointment_id, tmp_path, options)
     audit_log("NOTE_JOB_QUEUED", user_id=session["user_id"], appointment_id=appointment_id)
 
     return {"job_id": job_id, "status": "queued"}

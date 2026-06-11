@@ -10,7 +10,7 @@ OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3:8b")
 
 def generate_note(transcript: str, client_name: str, profile: dict = None) -> str:
     format_label = get_format_label(profile)
-    user_message = f"""Client first name: {client_name}
+    user_message = f"""Client identifier (use this in the note, e.g. initials): {client_name}
 
 Therapist's session summary (spoken casually):
 {transcript}

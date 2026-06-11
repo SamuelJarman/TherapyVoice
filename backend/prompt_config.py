@@ -93,7 +93,7 @@ Writing style: {style}
 
 Rules:
 - Do NOT invent details that were not mentioned — only use what the therapist described
-- Do NOT include the client's last name, only first name if provided
+- Refer to the client only by the identifier provided (usually initials) — never write a full name, even if one is spoken in the summary
 - Structure the output exactly as specified below
 
 {output_format}"""

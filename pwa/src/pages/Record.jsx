@@ -1,8 +1,9 @@
 import { useState, useRef, useEffect } from 'react'
 import { useNavigate, useParams, useLocation } from 'react-router-dom'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { API_BASE_URL } from '../config'
 import { authFetch } from '../auth'
+import AudioPlayer from '../components/AudioPlayer'
 import ProcessingOverlay from '../components/ProcessingOverlay'
 
 function formatTime(seconds) {
@@ -12,6 +13,19 @@ function formatTime(seconds) {
 }
 
 const POLL_INTERVAL_MS = 2000
+const MAX_NOTE_INSTRUCTIONS = 300
+
+async function fetchProfile() {
+  const res = await authFetch(`${API_BASE_URL}/profile`)
+  if (!res.ok) throw new Error('Failed to load profile')
+  return res.json()
+}
+
+async function fetchFormats() {
+  const res = await authFetch(`${API_BASE_URL}/profile/formats`)
+  if (!res.ok) throw new Error('Failed to load formats')
+  return res.json()
+}
 
 export default function Record() {
   const { appointmentId } = useParams()
@@ -20,12 +34,23 @@ export default function Record() {
   const queryClient = useQueryClient()
   const appointment = state?.appointment
 
-  // idle | recording | paused | preview | processing | failed
+  // idle | recording | paused | review | processing | failed
   const [phase, setPhase] = useState('idle')
   const [jobStatus, setJobStatus] = useState(null) // queued | processing
   const [seconds, setSeconds] = useState(0)
   const [audioURL, setAudioURL] = useState(null)
   const [error, setError] = useState(null)
+
+  // Per-note generation options (profile stays the long-term default)
+  const [noteFormat, setNoteFormat] = useState(null) // null = profile default
+  const [instructions, setInstructions] = useState('')
+
+  const { data: profile } = useQuery({ queryKey: ['profile'], queryFn: fetchProfile })
+  const { data: formatsData } = useQuery({
+    queryKey: ['note-formats'],
+    queryFn: fetchFormats,
+    staleTime: Infinity,
+  })
 
   const mediaRecorderRef = useRef(null)
   const streamRef = useRef(null)
@@ -61,7 +86,7 @@ export default function Record() {
         const blob = new Blob(chunksRef.current, { type })
         blobRef.current = blob
         setAudioURL(URL.createObjectURL(blob))
-        setPhase('preview')
+        setPhase('review')
         stream.getTracks().forEach(t => t.stop())
       }
 
@@ -133,6 +158,12 @@ export default function Record() {
       const ext = blobRef.current.type.includes('mp4') ? 'mp4'
         : blobRef.current.type.includes('ogg') ? 'ogg' : 'webm'
       formData.append('audio', blobRef.current, `recording.${ext}`)
+      if (noteFormat && noteFormat !== profile?.note_format) {
+        formData.append('note_format', noteFormat)
+      }
+      if (instructions.trim()) {
+        formData.append('instructions', instructions.trim().slice(0, MAX_NOTE_INSTRUCTIONS))
+      }
 
       const res = await authFetch(`${API_BASE_URL}/notes/${appointmentId}`, {
         method: 'POST',
@@ -144,11 +175,13 @@ export default function Record() {
       pollJob(data.job_id)
     } catch {
       setError('Could not submit the recording. Please try again.')
-      setPhase('preview')
+      setPhase('review')
     }
   }
 
   const isActive = phase === 'recording' || phase === 'paused'
+  const formats = formatsData?.formats ?? []
+  const selectedFormat = noteFormat ?? profile?.note_format ?? 'DAP'
 
   if (phase === 'processing') {
     return <ProcessingOverlay queued={jobStatus === 'queued'} />
@@ -159,20 +192,22 @@ export default function Record() {
       <header className="page-header">
         <div className="page-header-row">
           <button className="back-btn" onClick={() => navigate('/')}>←</button>
-          <h1>Record Note</h1>
+          <h1>{phase === 'review' ? 'Review & Generate' : 'Record Note'}</h1>
         </div>
+        {appointment && (
+          <p className="date">{appointment.client_name} · {appointment.start_time} – {appointment.end_time}</p>
+        )}
       </header>
 
-      <main style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', paddingTop: 40 }}>
-        {appointment && (
-          <>
-            <p className="record-client">{appointment.client_name}</p>
-            <p className="record-time">{appointment.start_time} – {appointment.end_time}</p>
-          </>
-        )}
-
+      <main style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', paddingTop: phase === 'review' ? 8 : 40 }}>
         {(phase === 'idle' || isActive) && (
           <>
+            {appointment && (
+              <>
+                <p className="record-client">{appointment.client_name}</p>
+                <p className="record-time">{appointment.start_time} – {appointment.end_time}</p>
+              </>
+            )}
             <button
               className={`record-btn ${phase === 'recording' ? 'recording' : ''}`}
               onClick={phase === 'idle' ? startRecording : phase === 'recording' ? pauseRecording : resumeRecording}
@@ -190,26 +225,56 @@ export default function Record() {
 
             {isActive && (
               <button className="btn-primary" style={{ marginTop: 8 }} onClick={finishRecording}>
-                Done — Generate Note
+                Done — Review Recording
               </button>
             )}
           </>
         )}
 
-        {phase === 'preview' && (
-          <>
-            <p style={{ fontWeight: 600, fontSize: '1.1rem', marginBottom: 4 }}>Recording complete</p>
-            <p style={{ color: 'var(--text-muted)', marginBottom: 16 }}>{formatTime(seconds)} recorded</p>
-            <audio
-              src={audioURL}
-              controls
-              style={{ width: '100%', marginBottom: 24, borderRadius: 8 }}
-            />
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12, width: '100%' }}>
-              <button className="btn-primary" onClick={submitRecording}>Submit & Generate Note</button>
+        {phase === 'review' && (
+          <div style={{ width: '100%' }}>
+            <p style={{ fontWeight: 600, fontSize: '1.05rem', marginBottom: 2, textAlign: 'center' }}>
+              Recording complete
+            </p>
+            <p style={{ color: 'var(--text-muted)', marginBottom: 14, textAlign: 'center', fontSize: '0.9rem' }}>
+              Listen back, set the options for this note, then generate.
+            </p>
+
+            <AudioPlayer src={audioURL} fallbackDuration={seconds} />
+
+            <div className="card">
+              <h2>This note</h2>
+              <p className="card-hint">Format for this note (your profile default is pre-selected)</p>
+              <div className="pill-row">
+                {formats.map(f => (
+                  <button
+                    key={f.key}
+                    className={`pill ${selectedFormat === f.key ? 'selected' : ''}`}
+                    onClick={() => setNoteFormat(f.key)}
+                    title={f.name}
+                  >
+                    {f.key === 'custom' ? 'Custom' : f.key}
+                  </button>
+                ))}
+              </div>
+
+              <label className="input-label">Anything specific for this note?</label>
+              <textarea
+                className="input"
+                placeholder="One-off guidance, e.g. “Focus on the safety plan we discussed” (optional)"
+                value={instructions}
+                onChange={e => setInstructions(e.target.value.slice(0, MAX_NOTE_INSTRUCTIONS))}
+                maxLength={MAX_NOTE_INSTRUCTIONS}
+                style={{ minHeight: 72 }}
+              />
+              <div className="char-count">{instructions.length}/{MAX_NOTE_INSTRUCTIONS}</div>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <button className="btn-primary" onClick={submitRecording}>Generate Note</button>
               <button className="btn-secondary" onClick={reRecord}>Re-record</button>
             </div>
-          </>
+          </div>
         )}
 
         {phase === 'failed' && (
