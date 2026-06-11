@@ -36,7 +36,8 @@ from database import (
     init_db,
     update_user_display_name,
 )
-from profile_service import add_example, add_feedback, get_profile, save_profile
+from profile_service import add_example, add_feedback, add_preference, get_profile, save_profile
+from prompt_config import CUSTOM_FORMAT_KEY, NOTE_FORMATS
 from transcription_service import load_model
 
 load_dotenv()
@@ -88,8 +89,11 @@ class DisplayNameRequest(BaseModel):
 
 
 class ProfileUpdateRequest(BaseModel):
+    note_format: str = ""
+    custom_format: str = ""
     tone: str = ""
     style: str = ""
+    preferences: list = []
     good_note_examples: list = []
     feedback_history: list = []
     custom_instructions: str = ""
@@ -97,6 +101,10 @@ class ProfileUpdateRequest(BaseModel):
 
 class ExampleRequest(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
+
+
+class PreferenceRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=150)
 
 
 class FeedbackRequest(BaseModel):
@@ -247,6 +255,17 @@ def remove_note(appointment_id: str, session=Depends(validate_token)):
 
 # ── Therapist profile / personalisation ──────────────────────────────────────
 
+@app.get("/profile/formats")
+def list_note_formats(_=Depends(validate_token)):
+    """Available note formats, so the frontend stays in sync with prompt_config."""
+    formats = [
+        {"key": key, "name": fmt["name"], "sections": [s[0] for s in fmt["sections"]]}
+        for key, fmt in NOTE_FORMATS.items()
+    ]
+    formats.append({"key": CUSTOM_FORMAT_KEY, "name": "Custom format", "sections": []})
+    return {"formats": formats}
+
+
 @app.get("/profile")
 def read_profile(session=Depends(validate_token)):
     return get_profile(session["user_id"])
@@ -263,6 +282,13 @@ def update_profile(body: ProfileUpdateRequest, session=Depends(validate_token)):
 def add_profile_example(body: ExampleRequest, session=Depends(validate_token)):
     profile = add_example(session["user_id"], body.text)
     audit_log("PROFILE_EXAMPLE_ADDED", user_id=session["user_id"])
+    return profile
+
+
+@app.post("/profile/preference")
+def add_profile_preference(body: PreferenceRequest, session=Depends(validate_token)):
+    profile = add_preference(session["user_id"], body.text)
+    audit_log("PROFILE_PREFERENCE_ADDED", user_id=session["user_id"])
     return profile
 
 

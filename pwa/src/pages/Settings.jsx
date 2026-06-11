@@ -11,7 +11,7 @@ import {
   updateDisplayName,
 } from '../auth'
 
-const APP_VERSION = '2.0.0'
+const APP_VERSION = '2.1.0'
 
 function PasswordField({ placeholder, value, onChange }) {
   const [visible, setVisible] = useState(false)

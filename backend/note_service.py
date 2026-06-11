@@ -1,7 +1,7 @@
 import os
 import ollama
 from dotenv import load_dotenv
-from prompt_config import build_system_prompt
+from prompt_config import build_system_prompt, get_format_label
 
 load_dotenv()
 
@@ -9,12 +9,13 @@ OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3:8b")
 
 
 def generate_note(transcript: str, client_name: str, profile: dict = None) -> str:
+    format_label = get_format_label(profile)
     user_message = f"""Client first name: {client_name}
 
 Therapist's session summary (spoken casually):
 {transcript}
 
-Please write a DAP therapy note based on this summary."""
+Please write a {format_label} therapy note based on this summary."""
 
     response = ollama.chat(
         model=OLLAMA_MODEL,

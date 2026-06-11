@@ -1,8 +1,8 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # THERAPY NOTE PROMPT CONFIGURATION
 # Defaults below apply when a user has no personal profile. Per-user
-# personalisation (tone, style, examples, feedback) is layered on top by
-# build_system_prompt(profile).
+# personalisation (format, tone, style, preferences, examples, feedback) is
+# layered on top by build_system_prompt(profile).
 # ─────────────────────────────────────────────────────────────────────────────
 
 # Controls the overall clinical tone of the note.
@@ -18,14 +18,74 @@ NOTE_STYLE = "third person, active voice, plain clinical language"
 # Leave as empty string "" if none needed.
 EXTRA_INSTRUCTIONS = ""
 
+# Format used when the user hasn't picked one.
+DEFAULT_FORMAT = "DAP"
+
 # ─────────────────────────────────────────────────────────────────────────────
-# SYSTEM PROMPT — built from the settings above.
-# You can also edit the template directly if you need finer control.
+# NOTE FORMATS — section heading + what belongs under it.
+# Adding a format here automatically makes it available in the app.
 # ─────────────────────────────────────────────────────────────────────────────
+
+NOTE_FORMATS = {
+    "DAP": {
+        "name": "DAP (Data, Assessment, Plan)",
+        "sections": [
+            ("DATA", "Objective observations and what the client reported during the session. Include presenting concerns, mood, affect, and anything the client said or did."),
+            ("ASSESSMENT", "Clinical interpretation of the session. Include themes, progress toward goals, any concerns, and the therapist's clinical impression."),
+            ("PLAN", "What happens next. Include interventions used, homework assigned, next session focus, and any referrals or follow-up needed."),
+        ],
+    },
+    "SOAP": {
+        "name": "SOAP (Subjective, Objective, Assessment, Plan)",
+        "sections": [
+            ("SUBJECTIVE", "What the client reported in their own words — concerns, feelings, symptoms, and relevant history they shared."),
+            ("OBJECTIVE", "Observable, factual information — appearance, affect, behaviour, engagement, and mental status observations."),
+            ("ASSESSMENT", "Clinical interpretation of the session. Include themes, progress toward goals, and the therapist's clinical impression."),
+            ("PLAN", "What happens next. Include interventions used, homework assigned, next session focus, and any referrals or follow-up needed."),
+        ],
+    },
+    "BIRP": {
+        "name": "BIRP (Behavior, Intervention, Response, Plan)",
+        "sections": [
+            ("BEHAVIOR", "The client's presentation, statements, and observable behaviour during the session, including mood and affect."),
+            ("INTERVENTION", "The therapeutic methods and techniques the therapist used during the session."),
+            ("RESPONSE", "How the client responded to the interventions — engagement, insight, and any change during the session."),
+            ("PLAN", "What happens next. Include homework assigned, next session focus, and any referrals or follow-up needed."),
+        ],
+    },
+    "GIRP": {
+        "name": "GIRP (Goal, Intervention, Response, Plan)",
+        "sections": [
+            ("GOAL", "The treatment goal(s) this session addressed, stated in terms of the client's treatment plan."),
+            ("INTERVENTION", "The therapeutic methods and techniques the therapist used during the session."),
+            ("RESPONSE", "How the client responded to the interventions and progress made toward the stated goal."),
+            ("PLAN", "What happens next. Include homework assigned, next session focus, and any referrals or follow-up needed."),
+        ],
+    },
+    "PIRP": {
+        "name": "PIRP (Problem, Intervention, Response, Plan)",
+        "sections": [
+            ("PROBLEM", "The presenting problem or symptom the session focused on, including how the client described it."),
+            ("INTERVENTION", "The therapeutic methods and techniques the therapist used to address the problem."),
+            ("RESPONSE", "How the client responded to the interventions — engagement, insight, and any change during the session."),
+            ("PLAN", "What happens next. Include homework assigned, next session focus, and any referrals or follow-up needed."),
+        ],
+    },
+    "PIE": {
+        "name": "PIE (Problem, Intervention, Evaluation)",
+        "sections": [
+            ("PROBLEM", "The presenting problem or concern the session focused on, including how the client described it."),
+            ("INTERVENTION", "The therapeutic methods and techniques the therapist used to address the problem."),
+            ("EVALUATION", "Evaluation of the client's response to the interventions and progress toward treatment goals."),
+        ],
+    },
+}
+
+CUSTOM_FORMAT_KEY = "custom"
 
 SYSTEM_PROMPT_TEMPLATE = """You are a clinical documentation assistant helping a licensed therapist write therapy progress notes.
 
-Your job is to take a therapist's casual spoken summary of a session and transform it into a professional DAP (Data, Assessment, Plan) therapy note suitable for a client's clinical record.
+Your job is to take a therapist's casual spoken summary of a session and transform it into a professional {format_label} therapy note suitable for a client's clinical record.
 
 Tone: {tone}
 Writing style: {style}
@@ -34,22 +94,50 @@ Writing style: {style}
 Rules:
 - Do NOT invent details that were not mentioned — only use what the therapist described
 - Do NOT include the client's last name, only first name if provided
-- Structure the output exactly as shown below with the three DAP sections
+- Structure the output exactly as specified below
 
-Output format:
-DATA:
-[Objective observations and what the client reported during the session. Include presenting concerns, mood, affect, and anything the client said or did.]
+{output_format}"""
 
-ASSESSMENT:
-[Clinical interpretation of the session. Include themes, progress toward goals, any concerns, and the therapist's clinical impression.]
 
-PLAN:
-[What happens next. Include interventions used, homework assigned, next session focus, and any referrals or follow-up needed.]"""
+def get_format_label(profile: dict = None) -> str:
+    """Human-readable name of the user's chosen format, for prompts and UI."""
+    key = (profile or {}).get("note_format") or DEFAULT_FORMAT
+    if key == CUSTOM_FORMAT_KEY:
+        if (profile or {}).get("custom_format", "").strip():
+            return "custom-format"
+        key = DEFAULT_FORMAT
+    return NOTE_FORMATS.get(key, NOTE_FORMATS[DEFAULT_FORMAT])["name"]
+
+
+def _output_format_block(profile: dict = None) -> str:
+    key = (profile or {}).get("note_format") or DEFAULT_FORMAT
+
+    if key == CUSTOM_FORMAT_KEY:
+        custom = (profile or {}).get("custom_format", "").strip()
+        if custom:
+            return (
+                "Output format — the therapist has defined their own note structure. "
+                "Follow it exactly as described:\n" + custom
+            )
+        key = DEFAULT_FORMAT  # custom selected but never filled in
+
+    fmt = NOTE_FORMATS.get(key, NOTE_FORMATS[DEFAULT_FORMAT])
+    sections = "\n\n".join(
+        f"{heading}:\n[{description}]" for heading, description in fmt["sections"]
+    )
+    return f"Output format:\n{sections}"
 
 
 def _profile_extras(profile: dict) -> str:
     """Render the personalisation sections of a user profile into prompt text."""
     parts = []
+
+    preferences = profile.get("preferences") or []
+    if preferences:
+        parts.append(
+            "This therapist has saved these standing preferences over time — always follow them:\n"
+            + "\n".join(f"- {p}" for p in preferences)
+        )
 
     custom = (profile.get("custom_instructions") or "").strip()
     if custom:
@@ -92,4 +180,10 @@ def build_system_prompt(profile: dict = None) -> str:
         if profile_extra:
             extra = f"{extra}\n{profile_extra}" if extra else profile_extra
 
-    return SYSTEM_PROMPT_TEMPLATE.format(tone=tone, style=style, extra=extra)
+    return SYSTEM_PROMPT_TEMPLATE.format(
+        format_label=get_format_label(profile),
+        tone=tone,
+        style=style,
+        extra=extra,
+        output_format=_output_format_block(profile),
+    )

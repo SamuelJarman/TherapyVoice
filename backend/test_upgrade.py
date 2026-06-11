@@ -114,6 +114,29 @@ check(len(r["feedback_history"]) == 10 and r["feedback_history"][0]["comment"] =
 r = client.get("/profile", headers={"Authorization": f"Bearer {tok2}"}).json()
 check(r["tone"] == "professional and concise", "user 2 has own untouched profile")
 
+print("note formats")
+r = client.get("/profile/formats", headers={"Authorization": f"Bearer {tok1}"}).json()
+keys = [f["key"] for f in r["formats"]]
+check({"DAP", "SOAP", "BIRP", "GIRP", "PIRP", "PIE", "custom"} <= set(keys), f"all formats listed: {keys}")
+r = client.get("/profile", headers={"Authorization": f"Bearer {tok1}"}).json()
+check(r["note_format"] == "DAP", "default format is DAP")
+r = client.put("/profile", json={**r, "note_format": "SOAP"}, headers={"Authorization": f"Bearer {tok1}"}).json()
+check(r["note_format"] == "SOAP", "format switch to SOAP persists")
+from prompt_config import build_system_prompt as bsp
+check("SUBJECTIVE" in bsp(r) and "OBJECTIVE" in bsp(r), "SOAP sections appear in prompt")
+r = client.put("/profile", json={**r, "note_format": "NONSENSE"}, headers={"Authorization": f"Bearer {tok1}"}).json()
+check(r["note_format"] == "DAP", "unknown format falls back to DAP")
+r = client.put("/profile", json={**r, "note_format": "custom", "custom_format": "Sections: STORY then TAKEAWAYS then NEXT STEPS"},
+               headers={"Authorization": f"Bearer {tok1}"}).json()
+check(r["note_format"] == "custom", "custom format persists")
+check("TAKEAWAYS" in bsp(r), "custom format text drives the prompt")
+
+print("preferences accumulate over time")
+for i in range(14):
+    r = client.post("/profile/preference", json={"text": f"pref{i}"}, headers={"Authorization": f"Bearer {tok1}"}).json()
+check(len(r["preferences"]) == 12 and r["preferences"][0] == "pref2", "preferences capped at 12, oldest dropped")
+check("pref13" in bsp(r), "preferences appear in prompt")
+
 print("profile feeds the prompt")
 from prompt_config import build_system_prompt
 p = client.get("/profile", headers={"Authorization": f"Bearer {tok1}"}).json()
