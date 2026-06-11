@@ -1,0 +1,9 @@
+fastapi
+uvicorn[standard]
+faster-whisper
+ollama
+icalendar
+requests
+python-multipart
+apscheduler
+python-dotenv

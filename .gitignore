@@ -1,0 +1,40 @@
+# Environment and secrets
+backend/.env
+certs/
+
+# Database
+backend/*.db
+backend/*.db-shm
+backend/*.db-wal
+
+# Python
+backend/venv/
+backend/__pycache__/
+backend/*.pyc
+
+# Node
+pwa/node_modules/
+pwa/dist/
+
+# Logs
+backend/logs/
+pwa/logs/
+
+# Audio temp files
+*.webm
+*.mp4
+*.m4a
+*.ogg
+*.wav
+
+# macOS
+.DS_Store
+
+# TLS certs/keys
+backend/cert.key
+backend/cert.pem
+pwa/cert.key
+pwa/cert.pem
+*.key
+*.pem
+*.crt
