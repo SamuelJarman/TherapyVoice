@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import AppointmentTile from '../components/AppointmentTile'
 import { API_BASE_URL } from '../config'
-import { authFetch } from '../auth'
+import { authFetch, getStoredUser, fetchMe } from '../auth'
 
 async function fetchAppointments() {
   const res = await authFetch(`${API_BASE_URL}/appointments`)
@@ -19,6 +19,13 @@ export default function Home() {
     refetchInterval: 60 * 60 * 1000,
   })
 
+  const { data: user } = useQuery({
+    queryKey: ['me'],
+    queryFn: fetchMe,
+    initialData: getStoredUser,
+    staleTime: 10 * 60 * 1000,
+  })
+
   const today = new Date().toLocaleDateString('en-US', {
     weekday: 'long', month: 'long', day: 'numeric',
   })
@@ -26,17 +33,23 @@ export default function Home() {
   return (
     <div className="page">
       <header className="page-header">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
           <div>
-            <h1>TherapyVoice</h1>
+            <h1>{user?.display_name ? `Hi, ${user.display_name}` : 'TherapyVoice'}</h1>
             <p className="date">{today}</p>
           </div>
-          <button onClick={() => navigate('/settings')} style={{ background: 'none', border: 'none', color: 'white', fontSize: '1.4rem', cursor: 'pointer', padding: 0 }}>⚙️</button>
+          {user?.display_name && <span className="header-user">TherapyVoice</span>}
         </div>
       </header>
 
       <main>
-        {isLoading && <p className="status-text">Loading appointments...</p>}
+        {isLoading && (
+          <div className="tile-grid" aria-label="Loading appointments">
+            <div className="skeleton-tile" />
+            <div className="skeleton-tile" />
+            <div className="skeleton-tile" />
+          </div>
+        )}
 
         {isError && (
           <div className="error-box">
@@ -46,7 +59,7 @@ export default function Home() {
         )}
 
         {data && data.appointments.length === 0 && (
-          <p className="status-text">No appointments today.</p>
+          <p className="status-text">No appointments today. Enjoy the quiet ✨</p>
         )}
 
         {data && data.appointments.length > 0 && (

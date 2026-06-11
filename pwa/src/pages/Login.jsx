@@ -1,19 +1,50 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { login, setupPin, checkPinConfigured } from '../auth'
+import { login, register, checkAuthStatus } from '../auth'
+
+function PasswordInput({ label, value, onChange, placeholder, autoComplete }) {
+  const [visible, setVisible] = useState(false)
+  return (
+    <div className="field">
+      <label className="input-label">{label}</label>
+      <div className="input-wrap">
+        <input
+          className="input"
+          type={visible ? 'text' : 'password'}
+          value={value}
+          onChange={onChange}
+          placeholder={placeholder}
+          autoComplete={autoComplete}
+          style={{ paddingRight: 64 }}
+        />
+        <button
+          type="button"
+          className="input-toggle"
+          onClick={() => setVisible(v => !v)}
+          aria-label={visible ? 'Hide password' : 'Show password'}
+        >
+          {visible ? 'HIDE' : 'SHOW'}
+        </button>
+      </div>
+    </div>
+  )
+}
 
 export default function Login() {
   const navigate = useNavigate()
-  const [pin, setPin] = useState('')
-  const [confirmPin, setConfirmPin] = useState('')
-  const [isSetup, setIsSetup] = useState(false)
+  const [isOnboarding, setIsOnboarding] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [submitting, setSubmitting] = useState(false)
 
+  const [username, setUsername] = useState('')
+  const [displayName, setDisplayName] = useState('')
+  const [password, setPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+
   useEffect(() => {
-    checkPinConfigured().then(configured => {
-      setIsSetup(!configured)
+    checkAuthStatus().then(status => {
+      setIsOnboarding(!status.registered)
       setLoading(false)
     }).catch(() => {
       setError('Cannot reach server. Make sure Tailscale is connected.')
@@ -25,22 +56,25 @@ export default function Login() {
     e.preventDefault()
     setError(null)
 
-    if (pin.length < 4) {
-      setError('PIN must be at least 4 digits')
+    if (!username.trim()) {
+      setError('Please enter a username')
       return
     }
-
-    if (isSetup && pin !== confirmPin) {
-      setError('PINs do not match')
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters')
+      return
+    }
+    if (isOnboarding && password !== confirmPassword) {
+      setError('Passwords do not match')
       return
     }
 
     setSubmitting(true)
     try {
-      if (isSetup) {
-        await setupPin(pin)
+      if (isOnboarding) {
+        await register(username.trim(), password, displayName.trim() || username.trim())
       } else {
-        await login(pin)
+        await login(username.trim(), password)
       }
       navigate('/')
     } catch (err) {
@@ -54,70 +88,85 @@ export default function Login() {
     return (
       <div className="page" style={{ justifyContent: 'center', alignItems: 'center' }}>
         <div className="spinner" />
+        {error && <p className="error-text">{error}</p>}
       </div>
     )
   }
 
   return (
-    <div className="page">
+    <div className="page" style={{ paddingBottom: 24 }}>
       <header className="page-header">
         <h1>TherapyVoice</h1>
-        <p className="date">{isSetup ? 'Set up your PIN' : 'Enter your PIN'}</p>
+        <p className="subtitle">
+          {isOnboarding ? 'Welcome — create your account' : 'Welcome back'}
+        </p>
       </header>
 
-      <main style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', paddingTop: 48 }}>
-        <div style={{ fontSize: '3rem', marginBottom: 24 }}>🔒</div>
+      <main>
+        <div className="card">
+          <h2>{isOnboarding ? 'Create your account' : 'Sign in'}</h2>
 
-        <form onSubmit={handleSubmit} style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <div>
-            <label style={{ display: 'block', marginBottom: 8, fontWeight: 600 }}>
-              {isSetup ? 'Choose a PIN' : 'PIN'}
-            </label>
-            <input
-              type="password"
-              inputMode="numeric"
-              pattern="[0-9]*"
-              value={pin}
-              onChange={e => setPin(e.target.value)}
-              placeholder="Enter PIN"
-              autoFocus
-              style={{
-                width: '100%', padding: '14px 16px', fontSize: '1.2rem',
-                borderRadius: 12, border: '2px solid #ddd', outline: 'none',
-                letterSpacing: 8, textAlign: 'center',
-              }}
-            />
-          </div>
-
-          {isSetup && (
-            <div>
-              <label style={{ display: 'block', marginBottom: 8, fontWeight: 600 }}>Confirm PIN</label>
+          <form onSubmit={handleSubmit}>
+            <div className="field">
+              <label className="input-label">Username</label>
               <input
-                type="password"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                value={confirmPin}
-                onChange={e => setConfirmPin(e.target.value)}
-                placeholder="Confirm PIN"
-                style={{
-                  width: '100%', padding: '14px 16px', fontSize: '1.2rem',
-                  borderRadius: 12, border: '2px solid #ddd', outline: 'none',
-                  letterSpacing: 8, textAlign: 'center',
-                }}
+                className="input"
+                type="text"
+                value={username}
+                onChange={e => setUsername(e.target.value)}
+                placeholder="e.g. sam"
+                autoCapitalize="none"
+                autoCorrect="off"
+                autoComplete="username"
+                autoFocus
               />
             </div>
-          )}
 
-          {error && <p style={{ color: '#c0392b', textAlign: 'center' }}>{error}</p>}
+            {isOnboarding && (
+              <div className="field">
+                <label className="input-label">Display name</label>
+                <input
+                  className="input"
+                  type="text"
+                  value={displayName}
+                  onChange={e => setDisplayName(e.target.value)}
+                  placeholder="How should we greet you?"
+                  autoComplete="name"
+                />
+              </div>
+            )}
 
-          <button className="btn-primary" type="submit" disabled={submitting}>
-            {submitting ? 'Please wait…' : isSetup ? 'Set PIN & Continue' : 'Unlock'}
-          </button>
-        </form>
+            <PasswordInput
+              label="Password"
+              value={password}
+              onChange={e => setPassword(e.target.value)}
+              placeholder={isOnboarding ? 'At least 8 characters' : 'Your password'}
+              autoComplete={isOnboarding ? 'new-password' : 'current-password'}
+            />
 
-        {isSetup && (
-          <p style={{ marginTop: 24, color: '#666', fontSize: '0.85rem', textAlign: 'center' }}>
-            Choose a PIN you'll remember. You can change it later in Settings.
+            {isOnboarding && (
+              <PasswordInput
+                label="Confirm password"
+                value={confirmPassword}
+                onChange={e => setConfirmPassword(e.target.value)}
+                placeholder="Repeat your password"
+                autoComplete="new-password"
+              />
+            )}
+
+            {error && <p className="error-text" style={{ marginBottom: 12 }}>{error}</p>}
+
+            <button className="btn-primary" type="submit" disabled={submitting}>
+              {submitting ? 'Please wait…' : isOnboarding ? 'Create account' : 'Sign in'}
+            </button>
+          </form>
+        </div>
+
+        {isOnboarding && (
+          <p className="status-text" style={{ marginTop: 16 }}>
+            You're the first user on this server, so your account is created
+            instantly. Additional therapists can be added later from a
+            logged-in session.
           </p>
         )}
       </main>

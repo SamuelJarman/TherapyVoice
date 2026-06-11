@@ -12,7 +12,12 @@ export default function Note() {
   const [note, setNote] = useState(null)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState(null)
-  const [showToast, setShowToast] = useState(false)
+  const [toast, setToast] = useState(null)
+
+  const [showRating, setShowRating] = useState(false)
+  const [rating, setRating] = useState(0)
+  const [comment, setComment] = useState('')
+  const [submittingFeedback, setSubmittingFeedback] = useState(false)
 
   useEffect(() => {
     async function loadNote() {
@@ -30,11 +35,50 @@ export default function Note() {
     loadNote()
   }, [appointmentId])
 
+  function showToast(message) {
+    setToast(message)
+    setTimeout(() => setToast(null), 2500)
+  }
+
   function copyToClipboard() {
     navigator.clipboard.writeText(note.note_text).then(() => {
-      setShowToast(true)
-      setTimeout(() => setShowToast(false), 2500)
+      showToast('Copied to clipboard')
     })
+  }
+
+  async function addAsExample() {
+    try {
+      const res = await authFetch(`${API_BASE_URL}/profile/example`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: note.note_text.slice(0, 1500) }),
+      })
+      if (!res.ok) throw new Error()
+      showToast('Saved as a good example ✓')
+    } catch {
+      showToast('Could not save example')
+    }
+  }
+
+  async function submitFeedback() {
+    if (rating === 0) return
+    setSubmittingFeedback(true)
+    try {
+      const res = await authFetch(`${API_BASE_URL}/profile/feedback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note_id: note.id, rating, comment: comment.slice(0, 200) }),
+      })
+      if (!res.ok) throw new Error()
+      setShowRating(false)
+      setRating(0)
+      setComment('')
+      showToast('Thanks — feedback saved ✓')
+    } catch {
+      showToast('Could not save feedback')
+    } finally {
+      setSubmittingFeedback(false)
+    }
   }
 
   function getExpiryText() {
@@ -77,10 +121,55 @@ export default function Note() {
           <>
             <div className="note-box">{note.note_text}</div>
             <p className="note-expiry">{getExpiryText()}</p>
+
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <button className="btn-primary" onClick={copyToClipboard}>
                 Copy to Clipboard
               </button>
+
+              <div style={{ display: 'flex', gap: 10 }}>
+                <button className="btn-secondary" style={{ flex: 1 }} onClick={() => setShowRating(s => !s)}>
+                  ★ Rate this note
+                </button>
+                <button className="btn-secondary" style={{ flex: 1 }} onClick={addAsExample}>
+                  Save as example
+                </button>
+              </div>
+
+              {showRating && (
+                <div className="card" style={{ marginBottom: 0 }}>
+                  <h2>How good was this note?</h2>
+                  <div className="star-row">
+                    {[1, 2, 3, 4, 5].map(n => (
+                      <button
+                        key={n}
+                        className={`star ${rating >= n ? 'lit' : ''}`}
+                        onClick={() => setRating(n)}
+                        aria-label={`${n} star${n > 1 ? 's' : ''}`}
+                      >
+                        ★
+                      </button>
+                    ))}
+                  </div>
+                  <textarea
+                    className="input"
+                    placeholder="Optional: what would make it better? (e.g. too long, wrong tone)"
+                    value={comment}
+                    onChange={e => setComment(e.target.value)}
+                    maxLength={200}
+                  />
+                  <div className="char-count">{comment.length}/200</div>
+                  <button
+                    className="btn-primary"
+                    style={{ marginTop: 10 }}
+                    onClick={submitFeedback}
+                    disabled={rating === 0 || submittingFeedback}
+                  >
+                    {submittingFeedback ? 'Saving…' : 'Submit feedback'}
+                  </button>
+                </div>
+              )}
+
               <button className="btn-secondary" onClick={() => navigate(`/record/${appointmentId}`, { state: { appointment } })}>
                 Re-record
               </button>
@@ -89,7 +178,7 @@ export default function Note() {
         )}
       </main>
 
-      {showToast && <div className="toast">Copied to clipboard</div>}
+      {toast && <div className="toast">{toast}</div>}
     </div>
   )
 }

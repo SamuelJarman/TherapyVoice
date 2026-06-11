@@ -3,12 +3,15 @@ import { useNavigate, useParams, useLocation } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { API_BASE_URL } from '../config'
 import { authFetch } from '../auth'
+import ProcessingOverlay from '../components/ProcessingOverlay'
 
 function formatTime(seconds) {
   const m = String(Math.floor(seconds / 60)).padStart(2, '0')
   const s = String(seconds % 60).padStart(2, '0')
   return `${m}:${s}`
 }
+
+const POLL_INTERVAL_MS = 2000
 
 export default function Record() {
   const { appointmentId } = useParams()
@@ -17,7 +20,9 @@ export default function Record() {
   const queryClient = useQueryClient()
   const appointment = state?.appointment
 
-  const [phase, setPhase] = useState('idle') // idle | recording | paused | preview | uploading
+  // idle | recording | paused | preview | processing | failed
+  const [phase, setPhase] = useState('idle')
+  const [jobStatus, setJobStatus] = useState(null) // queued | processing
   const [seconds, setSeconds] = useState(0)
   const [audioURL, setAudioURL] = useState(null)
   const [error, setError] = useState(null)
@@ -27,9 +32,13 @@ export default function Record() {
   const chunksRef = useRef([])
   const blobRef = useRef(null)
   const timerRef = useRef(null)
+  const pollRef = useRef(null)
 
   useEffect(() => {
-    return () => clearInterval(timerRef.current)
+    return () => {
+      clearInterval(timerRef.current)
+      clearInterval(pollRef.current)
+    }
   }, [])
 
   async function startRecording() {
@@ -87,11 +96,37 @@ export default function Record() {
     blobRef.current = null
     setAudioURL(null)
     setSeconds(0)
+    setError(null)
     setPhase('idle')
   }
 
+  function pollJob(jobId) {
+    pollRef.current = setInterval(async () => {
+      try {
+        const res = await authFetch(`${API_BASE_URL}/jobs/${jobId}`)
+        if (!res.ok) return // transient — keep polling
+        const job = await res.json()
+
+        if (job.status === 'done') {
+          clearInterval(pollRef.current)
+          queryClient.invalidateQueries({ queryKey: ['appointments'] })
+          navigate(`/note/${appointmentId}`, { state: { appointment } })
+        } else if (job.status === 'failed') {
+          clearInterval(pollRef.current)
+          setError(job.error || 'Note generation failed.')
+          setPhase('failed')
+        } else {
+          setJobStatus(job.status) // queued | processing
+        }
+      } catch {
+        // network blip — keep polling
+      }
+    }, POLL_INTERVAL_MS)
+  }
+
   async function submitRecording() {
-    setPhase('uploading')
+    setPhase('processing')
+    setJobStatus('queued')
     setError(null)
     try {
       const formData = new FormData()
@@ -105,18 +140,19 @@ export default function Record() {
       })
 
       if (!res.ok) throw new Error('Server error')
-
-      // Invalidate appointments cache so tile shows "Note ready" on return
-      queryClient.invalidateQueries({ queryKey: ['appointments'] })
-
-      navigate(`/note/${appointmentId}`, { state: { appointment } })
+      const data = await res.json()
+      pollJob(data.job_id)
     } catch {
-      setError('Something went wrong. Please try again.')
+      setError('Could not submit the recording. Please try again.')
       setPhase('preview')
     }
   }
 
   const isActive = phase === 'recording' || phase === 'paused'
+
+  if (phase === 'processing') {
+    return <ProcessingOverlay queued={jobStatus === 'queued'} />
+  }
 
   return (
     <div className="page">
@@ -135,59 +171,56 @@ export default function Record() {
           </>
         )}
 
-        {phase === 'uploading' && (
+        {(phase === 'idle' || isActive) && (
           <>
-            <div className="spinner" />
-            <p className="status-text">Transcribing and generating note…<br />This may take up to 30 seconds.</p>
+            <button
+              className={`record-btn ${phase === 'recording' ? 'recording' : ''}`}
+              onClick={phase === 'idle' ? startRecording : phase === 'recording' ? pauseRecording : resumeRecording}
+            >
+              <span style={{ fontSize: '2rem' }}>
+                {phase === 'idle' ? '🎙' : phase === 'recording' ? '⏸' : '▶'}
+              </span>
+              {phase === 'idle' ? 'Record' : phase === 'recording' ? 'Pause' : 'Resume'}
+            </button>
+
+            <div className="record-timer">
+              {formatTime(seconds)}
+              {phase === 'paused' && <span style={{ fontSize: '0.9rem', marginLeft: 8, color: 'var(--text-muted)' }}>paused</span>}
+            </div>
+
+            {isActive && (
+              <button className="btn-primary" style={{ marginTop: 8 }} onClick={finishRecording}>
+                Done — Generate Note
+              </button>
+            )}
           </>
         )}
 
-        {phase !== 'uploading' && (
+        {phase === 'preview' && (
           <>
-            {(phase === 'idle' || isActive) && (
-              <>
-                <button
-                  className={`record-btn ${phase === 'recording' ? 'recording' : ''}`}
-                  onClick={phase === 'idle' ? startRecording : phase === 'recording' ? pauseRecording : resumeRecording}
-                >
-                  <span style={{ fontSize: '2rem' }}>
-                    {phase === 'idle' ? '🎙' : phase === 'recording' ? '⏸' : '▶'}
-                  </span>
-                  {phase === 'idle' ? 'Record' : phase === 'recording' ? 'Pause' : 'Resume'}
-                </button>
-
-                <div className="record-timer">
-                  {formatTime(seconds)}
-                  {phase === 'paused' && <span style={{ fontSize: '0.9rem', marginLeft: 8, color: '#999' }}>paused</span>}
-                </div>
-
-                {isActive && (
-                  <button className="btn-primary" style={{ marginTop: 8 }} onClick={finishRecording}>
-                    Done — Generate Note
-                  </button>
-                )}
-              </>
-            )}
-
-            {phase === 'preview' && (
-              <>
-                <p style={{ fontWeight: 600, fontSize: '1.1rem', marginBottom: 4 }}>Recording complete</p>
-                <p style={{ color: '#666', marginBottom: 16 }}>{formatTime(seconds)} recorded</p>
-                <audio
-                  src={audioURL}
-                  controls
-                  style={{ width: '100%', marginBottom: 24, borderRadius: 8 }}
-                />
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 12, width: '100%' }}>
-                  <button className="btn-primary" onClick={submitRecording}>Submit & Generate Note</button>
-                  <button className="btn-secondary" onClick={reRecord}>Re-record</button>
-                </div>
-              </>
-            )}
-
-            {error && <p style={{ color: '#c0392b', marginTop: 16, textAlign: 'center' }}>{error}</p>}
+            <p style={{ fontWeight: 600, fontSize: '1.1rem', marginBottom: 4 }}>Recording complete</p>
+            <p style={{ color: 'var(--text-muted)', marginBottom: 16 }}>{formatTime(seconds)} recorded</p>
+            <audio
+              src={audioURL}
+              controls
+              style={{ width: '100%', marginBottom: 24, borderRadius: 8 }}
+            />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12, width: '100%' }}>
+              <button className="btn-primary" onClick={submitRecording}>Submit & Generate Note</button>
+              <button className="btn-secondary" onClick={reRecord}>Re-record</button>
+            </div>
           </>
         )}
+
+        {phase === 'failed' && (
+          <div className="error-box" style={{ marginTop: 24 }}>
+            <p className="error-text">{error}</p>
+            <button className="btn-primary" onClick={submitRecording}>Try again</button>
+            <button className="btn-secondary" onClick={reRecord}>Re-record instead</button>
+          </div>
+        )}
+
+        {phase !== 'failed' && error && <p className="error-text" style={{ marginTop: 16 }}>{error}</p>}
       </main>
     </div>
   )
