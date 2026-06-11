@@ -2,19 +2,42 @@ import os
 import tempfile
 from contextlib import asynccontextmanager
 from datetime import date
+from typing import Optional
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Security, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from fastapi.security import HTTPAuthorizationCredentials
+from pydantic import BaseModel, Field
 
-from auth import create_token, is_pin_configured, set_pin, validate_token, verify_pin
+import job_queue
+from auth import (
+    authenticate_user,
+    bearer,
+    change_password,
+    create_token,
+    is_pin_configured,
+    register_user,
+    validate_token,
+)
 from audit import init_audit_log, audit_log, get_log
 from calendar_service import fetch_appointments
-from database import delete_expired_notes, delete_note, get_note, init_db, save_note
-from note_service import generate_note
-from transcription_service import load_model, transcribe
+from database import (
+    count_users,
+    create_job,
+    delete_expired_notes,
+    delete_note,
+    delete_old_jobs,
+    delete_user,
+    get_job,
+    get_note,
+    get_user_by_id,
+    init_db,
+    update_user_display_name,
+)
+from profile_service import add_example, add_feedback, get_profile, save_profile
+from transcription_service import load_model
 
 load_dotenv()
 
@@ -27,9 +50,11 @@ async def lifespan(app: FastAPI):
     init_audit_log()
     load_model()
     scheduler.add_job(delete_expired_notes, "interval", hours=1)
+    scheduler.add_job(delete_old_jobs, "interval", hours=24)
     scheduler.start()
     yield
     scheduler.shutdown()
+    job_queue.shutdown()
 
 
 app = FastAPI(title="TherapyVoice API", lifespan=lifespan)
@@ -42,13 +67,46 @@ app.add_middleware(
 )
 
 
-class PinRequest(BaseModel):
-    pin: str
+class RegisterRequest(BaseModel):
+    username: str
+    password: str
+    display_name: str = ""
 
 
-class ChangePinRequest(BaseModel):
-    current_pin: str
-    new_pin: str
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class DisplayNameRequest(BaseModel):
+    display_name: str = Field(min_length=1, max_length=80)
+
+
+class ProfileUpdateRequest(BaseModel):
+    tone: str = ""
+    style: str = ""
+    good_note_examples: list = []
+    feedback_history: list = []
+    custom_instructions: str = ""
+
+
+class ExampleRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+
+
+class FeedbackRequest(BaseModel):
+    note_id: Optional[int] = None
+    rating: int = Field(ge=1, le=5)
+    comment: str = Field(default="", max_length=200)
+
+
+def _public_user(user: dict) -> dict:
+    return {"id": user["id"], "username": user["username"], "display_name": user["display_name"]}
 
 
 @app.get("/health")
@@ -56,46 +114,75 @@ def health():
     return {"status": "ok"}
 
 
+# ── Auth ─────────────────────────────────────────────────────────────────────
+
 @app.get("/auth/status")
 def auth_status():
-    return {"pin_configured": is_pin_configured()}
+    return {
+        "registered": count_users() > 0,
+        # Deprecated PIN auth — reported only so old clients can prompt an upgrade
+        "pin_configured": is_pin_configured(),
+    }
 
 
-@app.post("/auth/setup")
-def setup_pin(body: PinRequest):
-    if is_pin_configured():
-        raise HTTPException(status_code=400, detail="PIN already configured")
-    if len(body.pin) < 4:
-        raise HTTPException(status_code=400, detail="PIN must be at least 4 digits")
-    set_pin(body.pin)
-    return {"token": create_token()}
+@app.post("/auth/register")
+def register(
+    body: RegisterRequest,
+    credentials: Optional[HTTPAuthorizationCredentials] = Security(bearer),
+):
+    # First user self-registers (onboarding); after that only an authenticated
+    # user can add accounts (admin-only for now).
+    if count_users() > 0:
+        session = validate_token(credentials)
+        audit_log("USER_REGISTER_BY_ADMIN", user_id=session["user_id"], detail=body.username)
+    user = register_user(body.username, body.password, body.display_name)
+    audit_log("USER_REGISTERED", user_id=user["id"], detail=user["username"])
+    return {"token": create_token(user["id"], user["username"]), "user": _public_user(user)}
 
 
 @app.post("/auth/login")
-def login(body: PinRequest):
-    if not is_pin_configured():
-        raise HTTPException(status_code=400, detail="PIN not configured")
-    if not verify_pin(body.pin):
-        audit_log("LOGIN_FAILED")
-        raise HTTPException(status_code=401, detail="Incorrect PIN")
-    audit_log("LOGIN_SUCCESS")
-    return {"token": create_token()}
+def login(body: LoginRequest):
+    user = authenticate_user(body.username, body.password)
+    if not user:
+        audit_log("LOGIN_FAILED", detail=body.username)
+        raise HTTPException(status_code=401, detail="Incorrect username or password")
+    audit_log("LOGIN_SUCCESS", user_id=user["id"])
+    return {"token": create_token(user["id"], user["username"]), "user": _public_user(user)}
 
 
-@app.post("/auth/change-pin")
-def change_pin(body: ChangePinRequest, _=Depends(validate_token)):
-    if not verify_pin(body.current_pin):
-        audit_log("PIN_CHANGE_FAILED")
-        raise HTTPException(status_code=401, detail="Current PIN is incorrect")
-    if len(body.new_pin) < 4:
-        raise HTTPException(status_code=400, detail="New PIN must be at least 4 digits")
-    set_pin(body.new_pin)
-    audit_log("PIN_CHANGED")
-    return {"token": create_token()}
+@app.get("/auth/me")
+def me(session=Depends(validate_token)):
+    user = get_user_by_id(session["user_id"])
+    if not user:
+        raise HTTPException(status_code=401, detail="Account no longer exists")
+    return _public_user(user)
 
+
+@app.post("/auth/change-password")
+def change_password_endpoint(body: ChangePasswordRequest, session=Depends(validate_token)):
+    change_password(session["user_id"], body.current_password, body.new_password)
+    audit_log("PASSWORD_CHANGED", user_id=session["user_id"])
+    return {"token": create_token(session["user_id"], session["username"])}
+
+
+@app.post("/auth/display-name")
+def set_display_name(body: DisplayNameRequest, session=Depends(validate_token)):
+    update_user_display_name(session["user_id"], body.display_name.strip())
+    audit_log("DISPLAY_NAME_CHANGED", user_id=session["user_id"])
+    return me(session)
+
+
+@app.delete("/auth/me")
+def delete_account(session=Depends(validate_token)):
+    audit_log("ACCOUNT_DELETED", user_id=session["user_id"], detail=session["username"])
+    delete_user(session["user_id"])
+    return {"status": "deleted"}
+
+
+# ── Appointments ─────────────────────────────────────────────────────────────
 
 @app.get("/appointments")
-def get_appointments(date_str: str = None, _=Depends(validate_token)):
+def get_appointments(date_str: str = None, session=Depends(validate_token)):
     if date_str:
         try:
             for_date = date.fromisoformat(date_str)
@@ -104,64 +191,88 @@ def get_appointments(date_str: str = None, _=Depends(validate_token)):
     else:
         for_date = date.today()
 
+    # Calendar is shared across users; note status is per-user
     appointments = fetch_appointments(for_date)
     for appt in appointments:
-        appt["has_note"] = get_note(appt["id"]) is not None
-    audit_log("APPOINTMENTS_VIEWED", detail=for_date.isoformat())
+        appt["has_note"] = get_note(appt["id"], session["user_id"]) is not None
+    audit_log("APPOINTMENTS_VIEWED", user_id=session["user_id"], detail=for_date.isoformat())
     return {"date": for_date.isoformat(), "appointments": appointments}
 
 
+# ── Notes (async job queue) ──────────────────────────────────────────────────
+
 @app.post("/notes/{appointment_id}")
-async def create_note(appointment_id: str, audio: UploadFile = File(...), _=Depends(validate_token)):
+async def create_note(appointment_id: str, audio: UploadFile = File(...), session=Depends(validate_token)):
     suffix = os.path.splitext(audio.filename)[1] or ".webm"
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
         tmp.write(await audio.read())
         tmp_path = tmp.name
 
-    try:
-        transcript = transcribe(tmp_path)
-    except Exception as e:
-        os.unlink(tmp_path)
-        raise HTTPException(status_code=500, detail=f"Transcription failed: {str(e)}")
-    finally:
-        if os.path.exists(tmp_path):
-            os.unlink(tmp_path)
+    job_id = create_job(session["user_id"], appointment_id)
+    job_queue.enqueue(job_id, session["user_id"], appointment_id, tmp_path)
+    audit_log("NOTE_JOB_QUEUED", user_id=session["user_id"], appointment_id=appointment_id)
 
-    appointments = fetch_appointments()
-    client_name = "Client"
-    for appt in appointments:
-        if appt["id"] == appointment_id:
-            client_name = appt["client_name"]
-            break
+    return {"job_id": job_id, "status": "queued"}
 
-    note_text = generate_note(transcript, client_name)
-    save_note(appointment_id, transcript, note_text)
-    audit_log("NOTE_CREATED", appointment_id=appointment_id, detail=client_name)
 
+@app.get("/jobs/{job_id}")
+def job_status(job_id: str, session=Depends(validate_token)):
+    job = get_job(job_id, session["user_id"])
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
     return {
-        "appointment_id": appointment_id,
-        "client_name": client_name,
-        "transcript": transcript,
-        "note": note_text,
+        "job_id": job["id"],
+        "appointment_id": job["appointment_id"],
+        "status": job["status"],
+        "error": job["error"],
+        "note_id": job["result_note_id"],
     }
 
 
 @app.get("/notes/{appointment_id}")
-def get_existing_note(appointment_id: str, _=Depends(validate_token)):
-    note = get_note(appointment_id)
+def get_existing_note(appointment_id: str, session=Depends(validate_token)):
+    note = get_note(appointment_id, session["user_id"])
     if not note:
         raise HTTPException(status_code=404, detail="Note not found or expired")
-    audit_log("NOTE_VIEWED", appointment_id=appointment_id)
+    audit_log("NOTE_VIEWED", user_id=session["user_id"], appointment_id=appointment_id)
     return note
 
 
 @app.delete("/notes/{appointment_id}")
-def remove_note(appointment_id: str, _=Depends(validate_token)):
-    delete_note(appointment_id)
-    audit_log("NOTE_DELETED", appointment_id=appointment_id)
+def remove_note(appointment_id: str, session=Depends(validate_token)):
+    delete_note(appointment_id, session["user_id"])
+    audit_log("NOTE_DELETED", user_id=session["user_id"], appointment_id=appointment_id)
     return {"status": "deleted"}
 
 
+# ── Therapist profile / personalisation ──────────────────────────────────────
+
+@app.get("/profile")
+def read_profile(session=Depends(validate_token)):
+    return get_profile(session["user_id"])
+
+
+@app.put("/profile")
+def update_profile(body: ProfileUpdateRequest, session=Depends(validate_token)):
+    profile = save_profile(session["user_id"], body.model_dump())
+    audit_log("PROFILE_UPDATED", user_id=session["user_id"])
+    return profile
+
+
+@app.post("/profile/example")
+def add_profile_example(body: ExampleRequest, session=Depends(validate_token)):
+    profile = add_example(session["user_id"], body.text)
+    audit_log("PROFILE_EXAMPLE_ADDED", user_id=session["user_id"])
+    return profile
+
+
+@app.post("/profile/feedback")
+def add_profile_feedback(body: FeedbackRequest, session=Depends(validate_token)):
+    profile = add_feedback(session["user_id"], body.note_id, body.rating, body.comment)
+    audit_log("NOTE_FEEDBACK", user_id=session["user_id"], detail=f"rating={body.rating}")
+    return profile
+
+
 @app.get("/audit-log")
-def view_audit_log(_=Depends(validate_token)):
-    return {"entries": get_log(limit=200)}
+def view_audit_log(session=Depends(validate_token)):
+    return {"entries": get_log(limit=200, user_id=session["user_id"])}
