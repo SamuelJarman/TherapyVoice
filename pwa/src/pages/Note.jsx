@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { useNavigate, useParams, useLocation } from 'react-router-dom'
 import { API_BASE_URL } from '../config'
 import { authFetch } from '../auth'
+import { timeRange } from '../time'
 
 export default function Note() {
   const { appointmentId } = useParams()
@@ -98,7 +99,7 @@ export default function Note() {
           <h1>Generated Note</h1>
         </div>
         {appointment && (
-          <p className="date">{appointment.client_name} · {appointment.start_time} – {appointment.end_time}</p>
+          <p className="date">{appointment.client_name} · {timeRange(appointment.start_time, appointment.end_time)}</p>
         )}
       </header>
 

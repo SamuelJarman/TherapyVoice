@@ -59,7 +59,7 @@ async def lifespan(app: FastAPI):
     job_queue.shutdown()
 
 
-app = FastAPI(title="TherapyVoice API", lifespan=lifespan)
+app = FastAPI(title="GottNotes API", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

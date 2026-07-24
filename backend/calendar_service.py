@@ -10,7 +10,8 @@ load_dotenv()
 # Server-wide fallback feed; users normally set their own URL in Settings.
 ICAL_FEED_URL = os.getenv("ICAL_FEED_URL", "")
 
-# url -> {"date": date, "appointments": list, "fetched_at": datetime}
+# url -> {"text": str, "fetched_at": datetime} — raw feed cached per URL so
+# the UI can flip between days without re-downloading the calendar each time
 _cache: dict = {}
 CACHE_TTL_SECONDS = 3600
 
@@ -95,23 +96,20 @@ def fetch_appointments(for_date: date = None, ical_url: str = None) -> list:
         return _mock_appointments(for_date)
 
     cached = _cache.get(url)
-    if cached and cached["date"] == for_date:
+    if cached:
         age = (datetime.utcnow() - cached["fetched_at"]).total_seconds()
         if age < CACHE_TTL_SECONDS:
-            return cached["appointments"]
+            return _parse_appointments(cached["text"], for_date)
 
     response = requests.get(url, timeout=10)
     response.raise_for_status()
 
-    appointments = _parse_appointments(response.text, for_date)
-
     _cache[url] = {
-        "date": for_date,
-        "appointments": appointments,
+        "text": response.text,
         "fetched_at": datetime.utcnow(),
     }
 
-    return appointments
+    return _parse_appointments(response.text, for_date)
 
 
 def _mock_appointments(for_date: date) -> list:

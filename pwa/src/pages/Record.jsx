@@ -4,7 +4,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { API_BASE_URL } from '../config'
 import { authFetch } from '../auth'
 import AudioPlayer from '../components/AudioPlayer'
+import Dropdown from '../components/Dropdown'
 import ProcessingOverlay from '../components/ProcessingOverlay'
+import { timeRange } from '../time'
 
 function formatTime(seconds) {
   const m = String(Math.floor(seconds / 60)).padStart(2, '0')
@@ -195,7 +197,7 @@ export default function Record() {
           <h1>{phase === 'review' ? 'Review & Generate' : 'Record Note'}</h1>
         </div>
         {appointment && (
-          <p className="date">{appointment.client_name} · {appointment.start_time} – {appointment.end_time}</p>
+          <p className="date">{appointment.client_name} · {timeRange(appointment.start_time, appointment.end_time)}</p>
         )}
       </header>
 
@@ -205,15 +207,30 @@ export default function Record() {
             {appointment && (
               <>
                 <p className="record-client">{appointment.client_name}</p>
-                <p className="record-time">{appointment.start_time} – {appointment.end_time}</p>
+                <p className="record-time">{timeRange(appointment.start_time, appointment.end_time)}</p>
               </>
             )}
             <button
               className={`record-btn ${phase === 'recording' ? 'recording' : ''}`}
               onClick={phase === 'idle' ? startRecording : phase === 'recording' ? pauseRecording : resumeRecording}
             >
-              <span style={{ fontSize: '2rem' }}>
-                {phase === 'idle' ? '🎙' : phase === 'recording' ? '⏸' : '▶'}
+              <span style={{ display: 'flex' }} aria-hidden="true">
+                {phase === 'idle' ? (
+                  <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <rect x="9" y="2.5" width="6" height="12" rx="3" />
+                    <path d="M5 11a7 7 0 0 0 14 0" />
+                    <path d="M12 18v3.5" />
+                  </svg>
+                ) : phase === 'recording' ? (
+                  <svg width="34" height="34" viewBox="0 0 24 24" fill="currentColor">
+                    <rect x="6" y="4" width="4.5" height="16" rx="1.8" />
+                    <rect x="13.5" y="4" width="4.5" height="16" rx="1.8" />
+                  </svg>
+                ) : (
+                  <svg width="34" height="34" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M8 5.5a1 1 0 0 1 1.54-.84l10 6.5a1 1 0 0 1 0 1.68l-10 6.5A1 1 0 0 1 8 18.5z" />
+                  </svg>
+                )}
               </span>
               {phase === 'idle' ? 'Record' : phase === 'recording' ? 'Pause' : 'Resume'}
             </button>
@@ -245,17 +262,17 @@ export default function Record() {
             <div className="card">
               <h2>This note</h2>
               <p className="card-hint">Format for this note (your profile default is pre-selected)</p>
-              <div className="pill-row">
-                {formats.map(f => (
-                  <button
-                    key={f.key}
-                    className={`pill ${selectedFormat === f.key ? 'selected' : ''}`}
-                    onClick={() => setNoteFormat(f.key)}
-                    title={f.name}
-                  >
-                    {f.key === 'custom' ? 'Custom' : f.key}
-                  </button>
-                ))}
+              <div style={{ marginBottom: 14 }}>
+                <Dropdown
+                  value={selectedFormat}
+                  onChange={setNoteFormat}
+                  ariaLabel="Note format for this note"
+                  options={formats.map(f => ({
+                    value: f.key,
+                    label: f.name,
+                    hint: f.sections.length ? f.sections.join(' · ') : 'Describe your own structure',
+                  }))}
+                />
               </div>
 
               <label className="input-label">Anything specific for this note?</label>

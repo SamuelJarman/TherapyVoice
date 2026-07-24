@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { API_BASE_URL } from '../config'
+import Section from '../components/Section'
 import {
   changePassword,
   clearSession,
@@ -12,7 +13,44 @@ import {
   updateIcalUrl,
 } from '../auth'
 
-const APP_VERSION = '2.2.0'
+const APP_VERSION = '3.0.0'
+
+const Icons = {
+  account: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4.5 20.5a7.5 7.5 0 0 1 15 0" />
+    </svg>
+  ),
+  calendar: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="4.5" width="18" height="16" rx="4" />
+      <path d="M3 9.5h18" />
+      <path d="M8 2.5v4M16 2.5v4" />
+    </svg>
+  ),
+  prefs: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 7h10M18 7h2M4 17h2M10 17h10" />
+      <circle cx="16" cy="7" r="2.5" />
+      <circle cx="8" cy="17" r="2.5" />
+    </svg>
+  ),
+  about: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5" />
+      <path d="M12 7.5v.5" />
+    </svg>
+  ),
+  danger: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 3.5 22 20H2z" />
+      <path d="M12 10v4.5" />
+      <path d="M12 17.5v.5" />
+    </svg>
+  ),
+}
 
 function PasswordField({ placeholder, value, onChange }) {
   const [visible, setVisible] = useState(false)
@@ -44,6 +82,8 @@ export default function Settings() {
     staleTime: 10 * 60 * 1000,
   })
 
+  const [openSection, setOpenSection] = useState(null)
+
   const [displayName, setDisplayName] = useState('')
   const [nameStatus, setNameStatus] = useState(null)
 
@@ -62,6 +102,10 @@ export default function Settings() {
   const [deleting, setDeleting] = useState(false)
 
   const currentIcalUrl = icalUrl ?? user?.ical_url ?? ''
+
+  function toggleSection(id) {
+    setOpenSection(open => (open === id ? null : id))
+  }
 
   async function handleSaveIcalUrl(e) {
     e.preventDefault()
@@ -141,15 +185,20 @@ export default function Settings() {
   return (
     <div className="page">
       <header className="page-header">
+        <p className="eyebrow">GottNotes</p>
         <h1>Settings</h1>
         {user && <p className="subtitle">Signed in as {user.display_name}</p>}
       </header>
 
       <main>
-        {/* Account */}
-        <div className="card">
-          <h2>Account</h2>
-
+        <Section
+          id="account"
+          icon={Icons.account}
+          title="Account"
+          meta={user ? `${user.display_name} (@${user.username})` : 'Name & password'}
+          open={openSection === 'account'}
+          onToggle={toggleSection}
+        >
           <form onSubmit={handleSaveDisplayName}>
             <div className="field">
               <label className="input-label">Display name</label>
@@ -183,11 +232,16 @@ export default function Settings() {
               {submitting ? 'Updating…' : 'Update password'}
             </button>
           </form>
-        </div>
+        </Section>
 
-        {/* Calendar */}
-        <div className="card">
-          <h2>Calendar</h2>
+        <Section
+          id="calendar"
+          icon={Icons.calendar}
+          title="Calendar"
+          meta={user?.ical_url ? 'Feed connected' : 'No feed linked yet'}
+          open={openSection === 'calendar'}
+          onToggle={toggleSection}
+        >
           <p className="card-hint">
             Paste your personal calendar feed link (iCal). In SimplePractice:
             Settings → Calendar → Calendar feed link. Each therapist on this
@@ -215,11 +269,16 @@ export default function Settings() {
               {savingIcal ? 'Saving…' : 'Save calendar link'}
             </button>
           </form>
-        </div>
+        </Section>
 
-        {/* App preferences */}
-        <div className="card">
-          <h2>App preferences</h2>
+        <Section
+          id="prefs"
+          icon={Icons.prefs}
+          title="App preferences"
+          meta="Auto-delete, timezone"
+          open={openSection === 'prefs'}
+          onToggle={toggleSection}
+        >
           <div className="settings-row">
             <span className="label">Note auto-delete</span>
             <span className="value">24 hours</span>
@@ -231,11 +290,16 @@ export default function Settings() {
           <p className="card-hint" style={{ marginTop: 10, marginBottom: 0 }}>
             More preferences coming soon.
           </p>
-        </div>
+        </Section>
 
-        {/* About */}
-        <div className="card">
-          <h2>About</h2>
+        <Section
+          id="about"
+          icon={Icons.about}
+          title="About"
+          meta={`Version ${APP_VERSION}`}
+          open={openSection === 'about'}
+          onToggle={toggleSection}
+        >
           <div className="settings-row">
             <span className="label">Version</span>
             <span className="value">{APP_VERSION}</span>
@@ -248,11 +312,16 @@ export default function Settings() {
             <span className="label">Logged in as</span>
             <span className="value">{user ? `${user.display_name} (@${user.username})` : '—'}</span>
           </div>
-        </div>
+        </Section>
 
-        {/* Danger zone */}
-        <div className="card" style={{ border: '1px solid rgba(217, 70, 107, 0.25)' }}>
-          <h2 style={{ color: 'var(--danger)' }}>Danger zone</h2>
+        <Section
+          id="danger"
+          icon={Icons.danger}
+          title="Log out & danger zone"
+          meta="Sign out or delete your account"
+          open={openSection === 'danger'}
+          onToggle={toggleSection}
+        >
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <button className="btn-secondary" onClick={handleLogout}>
               Log out
@@ -261,7 +330,7 @@ export default function Settings() {
               Delete my account
             </button>
           </div>
-        </div>
+        </Section>
       </main>
 
       {showDeleteModal && (

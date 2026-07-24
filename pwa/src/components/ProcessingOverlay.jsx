@@ -3,7 +3,7 @@ import { useState, useEffect } from 'react'
 const CYCLE_MESSAGES = [
   'Transcribing your session…',
   'Analysing content…',
-  'Generating DAP note…',
+  'Writing your note…',
 ]
 
 // Soft pulsing iris waveform — pure CSS keyframes, bars staggered in index.css

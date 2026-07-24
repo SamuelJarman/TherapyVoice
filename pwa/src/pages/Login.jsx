@@ -96,9 +96,10 @@ export default function Login() {
   return (
     <div className="page" style={{ paddingBottom: 24 }}>
       <header className="page-header">
-        <h1>TherapyVoice</h1>
+        <p className="eyebrow">{isOnboarding ? 'Welcome' : 'Welcome back'}</p>
+        <h1>GottNotes</h1>
         <p className="subtitle">
-          {isOnboarding ? 'Welcome — create your account' : 'Welcome back'}
+          {isOnboarding ? 'Create your account to get started' : 'Sign in to your practice'}
         </p>
       </header>
 

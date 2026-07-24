@@ -4,7 +4,6 @@ import BottomNav from './components/BottomNav'
 import Home from './pages/Home'
 import Login from './pages/Login'
 import Record from './pages/Record'
-import RecordPicker from './pages/RecordPicker'
 import Note from './pages/Note'
 import Profile from './pages/Profile'
 import Settings from './pages/Settings'
@@ -23,7 +22,7 @@ export default function App() {
       <Routes key={location.pathname}>
         <Route path="/login" element={<Login />} />
         <Route path="/" element={<Protected><Home /></Protected>} />
-        <Route path="/record" element={<Protected><RecordPicker /></Protected>} />
+        <Route path="/record" element={<Navigate to="/" replace />} />
         <Route path="/record/:appointmentId" element={<Protected><Record /></Protected>} />
         <Route path="/note/:appointmentId" element={<Protected><Note /></Protected>} />
         <Route path="/profile" element={<Protected><Profile /></Protected>} />
